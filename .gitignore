@@ -5,3 +5,4 @@ video-mariana/*.wav
 video-mariana/transcript.json
 video-mariana/fonts/*[wght]*.ttf
 __pycache__/
+video-mariana/ref/
