@@ -21,7 +21,7 @@ PHRASES = [
     (176.25, 178.90, 1.15, 540, 760), # as conquistas delas são as minhas
     (203.15, 209.85, 1.00, 540, 960), # a gente deixa de mandar mensagem... mas pode ser tudo
     (324.40, 329.40, 1.12, 540, 800), # eu chamo as pessoas pra lugares mesmo sabendo que não vão
-    (337.10, 341.80, 1.00, 540, 960), # eu quero sua presença mesmo sabendo que você não vai poder ir
+    (337.10, 341.35, 1.00, 540, 960), # eu quero sua presença mesmo sabendo que você não vai poder ir
 ]
 if os.path.exists("centers.json"):  # centros ajustados à mão após olhar os quadros
     for i, (cx, cy) in json.load(open("centers.json")).items():
@@ -35,7 +35,7 @@ def run(c): subprocess.run(c, check=True)
 
 # ---------- 1. subclipes sem pausas ----------
 SIL = json.load(open("raw/silences.json"))
-NOCUT = {6, 7}  # "me tornei a pessoa que eu mais temia" / "Prazer, eu": fala baixa, manter inteiro
+NOCUT = {6, 7, 12}  # "me tornei a pessoa que eu mais temia" / "Prazer, eu": fala baixa, manter inteiro
 SPEED = 1.10  # leve aceleração, ritmo TikTok
 clips = []  # (src_a, src_b, phrase_idx): trecho menos os silêncios reais do áudio
 for pi, (a, b, *_ ) in enumerate(PHRASES):
@@ -60,12 +60,13 @@ for k, (s, e, pi) in enumerate(clips):
     zw, zh = 2 * round(W * z / 2), 2 * round(H * z / 2)
     x = min(max(round(cx * z - W / 2), 0), zw - W); y = min(max(round(cy * z - H / 2), 0), zh - H)
     vf = f"setpts=PTS/{SPEED},scale={zw}:{zh}:flags=lanczos,crop={W}:{H}:{x}:{y},setsar=1,fps={FPS}"
-    run(["ffmpeg", "-v", "error", "-y", "-ss", f"{s:.3f}", "-i", SRC, "-t", f"{d:.3f}", "-vf", vf,
-         "-af", f"atempo={SPEED},afade=t=in:d=0.012,afade=t=out:st={max(0, d / SPEED - 0.015):.3f}:d=0.015",
+    dout = round(d / SPEED * FPS) / FPS  # duração exata em quadros: áudio e vídeo com o mesmo tamanho
+    run(["ffmpeg", "-v", "error", "-y", "-ss", f"{s:.3f}", "-t", f"{d + 0.2:.3f}", "-i", SRC, "-vf", vf,
+         "-af", f"atempo={SPEED},apad,atrim=0:{dout:.4f},afade=t=in:d=0.012,afade=t=out:st={max(0, dout - 0.015):.4f}:d=0.015",
+         "-t", f"{dout:.4f}",
          "-c:v", "libx264", "-crf", "15", "-preset", "fast", "-pix_fmt", "yuv420p",
          "-c:a", "pcm_s16le", "-ar", "48000", f"{OUT}/seg/{k:03d}.mov"])
-    real = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
-                                          f"{OUT}/seg/{k:03d}.mov"]))
+    real = dout
     timeline.append((s, e, off, pi)); offsets.append(off)
     off += real
 TOTAL = off
@@ -92,7 +93,7 @@ items.sort(key=lambda x: x[0])
 chunks, cur = [], []
 for it in items:
     cur.append(it)
-    if len(cur) == 3 or re.search(r"[.,?!]$", it[2]) or it is items[-1] or items[items.index(it) + 1][3] != it[3]:
+    if len(cur) == 4 or re.search(r"[.,?!]$", it[2]) or it is items[-1] or items[items.index(it) + 1][3] != it[3]:
         chunks.append(cur); cur = []
 
 def ts(t): return f"0:{int(t // 60):02d}:{t % 60:05.2f}"
@@ -105,25 +106,19 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Cap,MB Montserrat Bold,84,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,1,0,1,7,3,2,70,70,640,1
+Style: Cap,MB Montserrat SemiBold,66,&H00FFFFFF,&H00FFFFFF,&H64000000,&H8C000000,0,0,0,0,100,100,0.3,0,1,1.6,2.2,2,90,90,560,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-for ci, ch in enumerate(chunks):
+for ci, ch in enumerate(chunks):  # legenda clean: frase curta, branca, sem destaque, fade suave
     a = ch[0][0]; b = chunks[ci + 1][0][0] if ci + 1 < len(chunks) else TOTAL
-    b = min(b, ch[-1][1] + 0.6)
-    for wi, (wa, wb, wd, _) in enumerate(ch):  # palavra ativa em amarelo
-        sa = wa if wi else a
-        sb = ch[wi + 1][0] if wi + 1 < len(ch) else b
-        parts = []
-        for wj, (_, _, w2, _) in enumerate(ch):
-            word = clean(w2)
-            key = re.sub(r"[^\wà-ú]", "", w2.lower()) in {re.sub(r"[^\wà-ú]", "", k) for k in KEY}
-            col = "&H004DE1FF&" if (wj == wi or key) else "&H00FFFFFF&"
-            parts.append(f"{{\\c{col}}}{word}")
-        pop = "\\fscx80\\fscy80\\t(0,90,\\fscx106\\fscy106)\\t(90,160,\\fscx100\\fscy100)" if wi == 0 else ""
-        ass += f"Dialogue: 0,{ts(sa)},{ts(sb)},Cap,,0,0,0,,{{{pop}}}{' '.join(parts)}\n"
+    b = min(b, ch[-1][1] + 0.5)
+    txt = " ".join(re.sub(r"[.,]$", "", w[2]) for w in ch)
+    txt = re.sub(r"\bpara\b", "pra", txt)
+    if ci == 0 or re.search(r"[.?!]$", chunks[ci - 1][-1][2]) or chunks[ci - 1][-1][3] != ch[0][3]:
+        txt = txt[:1].upper() + txt[1:]
+    ass += f"Dialogue: 0,{ts(a)},{ts(b)},Cap,,0,0,0,,{{\\fad(60,40)}}{txt}\n"
 open(f"{OUT}/caps.ass", "w", encoding="utf-8").write(ass)
 
 # ---------- 3. texto-gancho no topo (estilo nativo TikTok) ----------
@@ -167,8 +162,8 @@ filt = (f"[0:v]ass={OUT}/caps.ass:fontsdir={FONTS}[c];"
         f"[1:v]format=rgba,fade=t=in:st=0:d=0.15:alpha=1,fade=t=out:st={HOOK_END - 0.2:.2f}:d=0.2:alpha=1[h];"
         f"[c][h]overlay=0:210:enable='lt(t,{HOOK_END:.2f})',eq=contrast=1.05:saturation=1.08,format=yuv420p[v];"
         "[0:a]highpass=f=80,acompressor=threshold=-20dB:ratio=3:attack=6:release=120:makeup=2,"
-        "loudnorm=I=-14:TP=-1.5:LRA=7[voz];" + ";".join(fc) + ";"
-        f"[voz]{''.join(mx)}amix=inputs={len(mx) + 1}:normalize=0:duration=first,alimiter=limit=0.9[a]")
+        f"loudnorm=I=-14:TP=-1.5:LRA=7,apad=whole_dur={TOTAL:.3f}[voz];" + ";".join(fc) + ";"
+        f"[voz]{''.join(mx)}amix=inputs={len(mx) + 1}:normalize=0:duration=longest,atrim=0:{TOTAL:.3f},alimiter=limit=0.9[a]")
 run(["ffmpeg", "-v", "error", "-y", "-i", f"{OUT}/cut.mov", "-loop", "1", "-t", f"{TOTAL:.3f}", "-i", f"{OUT}/hook.png", *ins,
      "-filter_complex", filt, "-map", "[v]", "-map", "[a]", "-t", f"{TOTAL:.3f}",
      "-c:v", "libx264", "-crf", "18", "-preset", "slow", "-profile:v", "high", "-r", str(FPS),
